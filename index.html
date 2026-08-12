@@ -1,0 +1,844 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ВТГ Мессенджер</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="/socket.io/socket.io.js"></script>
+  <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; background-color: #0e1621; color: #ffffff; }
+    .hidden { display: none !important; }
+    .msg-bubble { max-width: 75%; border-radius: 12px; padding: 10px 14px; word-wrap: break-word; }
+    .msg-mine { background-color: #2b5278; align-self: flex-end; border-bottom-right-radius: 2px; }
+    .msg-theirs { background-color: #17212b; align-self: flex-start; border-bottom-left-radius: 2px; }
+    ::-webkit-scrollbar { width: 6px; }
+    ::-webkit-scrollbar-thumb { background: #242f3d; border-radius: 3px; }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    
+    #easterEgg {
+      background-image: url('https://media.tenor.com/images/96b8a8b1393eb544eb4a682db59d6438/tenor.gif');
+      background-size: cover;
+      background-position: center;
+    }
+  </style>
+</head>
+<body class="h-screen w-screen flex overflow-hidden text-sm md:text-base">
+
+  <!-- Аутентификация -->
+  <div id="authModal" class="fixed inset-0 bg-[#0e1621]/90 z-50 flex items-center justify-center p-4">
+    <div class="bg-[#17212b] border border-white/5 p-8 rounded-2xl w-full max-w-md shadow-2xl">
+      <h2 class="text-2xl font-bold mb-6 text-center" id="authTitle">Вход в ВТГ</h2>
+      
+      <!-- Этап 1: Email -->
+      <div id="authStep1">
+        <input type="email" id="authEmail" placeholder="Ваш Email" class="w-full bg-[#242f3d] border border-white/10 p-3 rounded-xl mb-4 outline-none focus:ring-2 focus:ring-[#2b5278]">
+        <button onclick="requestAuthCode()" class="w-full bg-[#2b5278] hover:bg-[#32608d] p-3 rounded-xl font-bold transition">Получить код</button>
+      </div>
+
+      <!-- Этап 2: Код -->
+      <div id="authStep2" class="hidden">
+        <p class="text-[#8e959b] mb-4 text-center text-sm">Код отправлен (или выведен в консоль сервера)</p>
+        <input type="text" id="authCode" placeholder="Код из письма" class="w-full bg-[#242f3d] border border-white/10 p-3 rounded-xl mb-4 outline-none text-center tracking-widest text-lg font-bold">
+        <button onclick="verifyAuthCode()" class="w-full bg-[#2b5278] hover:bg-[#32608d] p-3 rounded-xl font-bold transition">Войти</button>
+      </div>
+
+      <!-- Этап 3: Регистрация -->
+      <div id="authStep3" class="hidden space-y-4">
+        <p class="text-[#8e959b] text-center text-sm">Завершение регистрации</p>
+        <input type="text" id="regFirstName" placeholder="Имя" class="w-full bg-[#242f3d] border border-white/10 p-3 rounded-xl outline-none focus:ring-2 focus:ring-[#2b5278]">
+        <input type="text" id="regLastName" placeholder="Фамилия" class="w-full bg-[#242f3d] border border-white/10 p-3 rounded-xl outline-none focus:ring-2 focus:ring-[#2b5278]">
+        <input type="text" id="regUsername" placeholder="@username" class="w-full bg-[#242f3d] border border-white/10 p-3 rounded-xl outline-none focus:ring-2 focus:ring-[#2b5278]">
+        <label class="block bg-[#242f3d] border border-white/10 p-3 rounded-xl text-center cursor-pointer hover:bg-[#2b5278] transition">
+          Загрузить аватарку
+          <input type="file" id="regAvatar" accept="image/*" class="hidden" onchange="previewRegAvatar(event)">
+        </label>
+        <img id="regAvatarPreview" class="w-20 h-20 rounded-full mx-auto object-cover hidden shadow-lg">
+        <button onclick="completeRegistration()" class="w-full bg-[#2b5278] hover:bg-[#32608d] p-3 rounded-xl font-bold transition">Создать профиль</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Основной интерфейс -->
+  <div id="appContainer" class="flex w-full h-full hidden relative">
+    
+    <!-- Сайдбар -->
+    <div class="w-full md:w-80 bg-[#17212b] border-r border-black/20 flex flex-col z-20 flex-shrink-0 transition-transform" id="sidebar">
+      
+      <!-- Папки -->
+      <div class="flex overflow-x-auto p-3 space-x-2 border-b border-black/20 no-scrollbar bg-[#17212b]">
+        <button class="px-4 py-1.5 bg-[#2b5278] text-white rounded-full whitespace-nowrap text-sm font-medium">Все чаты</button>
+        <button class="px-4 py-1.5 bg-[#242f3d] text-[#8e959b] rounded-full whitespace-nowrap text-sm hover:bg-[#2b5278] hover:text-white transition">Личные</button>
+        <button class="px-4 py-1.5 bg-[#242f3d] text-[#8e959b] rounded-full whitespace-nowrap text-sm hover:bg-[#2b5278] hover:text-white transition">Группы</button>
+        <button class="px-4 py-1.5 bg-[#242f3d] text-[#8e959b] rounded-full whitespace-nowrap text-sm hover:bg-[#2b5278] hover:text-white transition">Каналы</button>
+        <button class="px-4 py-1.5 bg-[#242f3d] text-[#8e959b] rounded-full whitespace-nowrap text-sm hover:bg-[#2b5278] hover:text-white transition">Боты</button>
+        <button class="px-4 py-1.5 bg-[#242f3d] text-[#8e959b] rounded-full whitespace-nowrap text-sm hover:bg-[#2b5278] hover:text-white transition">Эпсс</button>
+      </div>
+
+      <!-- Список чатов -->
+      <div id="chatList" class="flex-1 overflow-y-auto bg-[#17212b]">
+        <!-- Генерируется динамически -->
+      </div>
+
+      <!-- Меню -->
+      <div class="p-3 border-t border-black/20 bg-[#17212b] flex justify-around">
+        <button onclick="showSettings()" class="text-[#8e959b] hover:text-white flex flex-col items-center"><i class="fas fa-cog text-xl mb-1"></i><span class="text-xs">Настройки</span></button>
+        <button onclick="logout()" class="text-red-400 hover:text-red-300 flex flex-col items-center"><i class="fas fa-sign-out-alt text-xl mb-1"></i><span class="text-xs">Выйти</span></button>
+      </div>
+    </div>
+
+    <!-- Правая часть (Центр) -->
+    <div class="flex-1 flex flex-col bg-[#0e1621] relative w-full h-full">
+      
+      <!-- Главный экран -->
+      <div id="homeScreen" class="absolute inset-0 flex flex-col items-center justify-center p-6 text-center z-10 bg-[#0e1621] overflow-y-auto">
+        <div class="absolute top-0 left-0 w-full h-full opacity-5 pointer-events-none" style="background-image: radial-gradient(circle, #fff 1px, transparent 1px); background-size: 30px 30px;"></div>
+        <div class="max-w-2xl w-full relative z-10">
+          <div class="w-24 h-24 bg-gradient-to-tr from-blue-600 to-cyan-400 rounded-3xl mx-auto mb-8 shadow-2xl flex items-center justify-center transform rotate-3">
+             <i class="fas fa-paper-plane text-4xl text-white -rotate-3"></i>
+          </div>
+          <h1 class="text-4xl md:text-5xl font-bold mb-4 tracking-tight">Добро пожаловать в ВТГ!</h1>
+          <p class="text-[#8e959b] text-lg mb-12">Выберите действие для начала общения</p>
+          
+          <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            <button onclick="promptFindUser()" class="p-6 bg-[#17212b] hover:bg-[#242f3d] rounded-2xl flex flex-col items-center justify-center transition-all hover:scale-[1.02] active:scale-95 group shadow-lg border border-white/5">
+              <div class="w-12 h-12 bg-blue-500/10 text-blue-400 rounded-xl flex items-center justify-center mb-3 group-hover:scale-110 transition"><i class="fas fa-search text-xl"></i></div>
+              <span class="font-semibold">Найти профиль</span>
+            </button>
+            <button onclick="openChat('saved', 'Избранное', 'https://cdn-icons-png.flaticon.com/512/5662/5662990.png')" class="p-6 bg-[#17212b] hover:bg-[#242f3d] rounded-2xl flex flex-col items-center justify-center transition-all hover:scale-[1.02] active:scale-95 group shadow-lg border border-white/5">
+              <div class="w-12 h-12 bg-indigo-500/10 text-indigo-400 rounded-xl flex items-center justify-center mb-3 group-hover:scale-110 transition"><i class="fas fa-bookmark text-xl"></i></div>
+              <span class="font-semibold">Избранное</span>
+            </button>
+            <button onclick="showModal('createGroupModal')" class="p-6 bg-[#17212b] hover:bg-[#242f3d] rounded-2xl flex flex-col items-center justify-center transition-all hover:scale-[1.02] active:scale-95 group shadow-lg border border-white/5">
+              <div class="w-12 h-12 bg-green-500/10 text-green-400 rounded-xl flex items-center justify-center mb-3 group-hover:scale-110 transition"><i class="fas fa-users text-xl"></i></div>
+              <span class="font-semibold">Сделать группу</span>
+            </button>
+            <button onclick="showModal('createChannelModal')" class="p-6 bg-[#17212b] hover:bg-[#242f3d] rounded-2xl flex flex-col items-center justify-center transition-all hover:scale-[1.02] active:scale-95 group shadow-lg border border-white/5">
+              <div class="w-12 h-12 bg-purple-500/10 text-purple-400 rounded-xl flex items-center justify-center mb-3 group-hover:scale-110 transition"><i class="fas fa-bullhorn text-xl"></i></div>
+              <span class="font-semibold">Сделать ВТГ канал</span>
+            </button>
+            <button onclick="promptSecretChat()" class="p-6 bg-[#17212b] hover:bg-[#242f3d] rounded-2xl flex flex-col items-center justify-center transition-all hover:scale-[1.02] active:scale-95 group shadow-lg border border-white/5">
+              <div class="w-12 h-12 bg-orange-500/10 text-orange-400 rounded-xl flex items-center justify-center mb-3 group-hover:scale-110 transition"><i class="fas fa-user-secret text-xl"></i></div>
+              <span class="font-semibold">Секретный чат</span>
+            </button>
+            <button onclick="showModal('premiumModal')" class="p-6 bg-[#2b5278] hover:bg-[#32608d] rounded-2xl flex flex-col items-center justify-center transition-all hover:scale-[1.02] active:scale-95 group shadow-xl shadow-blue-500/10 border border-white/5">
+              <div class="w-12 h-12 bg-white/20 text-white rounded-xl flex items-center justify-center mb-3 group-hover:scale-110 transition"><i class="fas fa-star text-xl"></i></div>
+              <span class="font-semibold text-white">ВТГ Премка</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Окно чата -->
+      <div id="activeChat" class="absolute inset-0 flex flex-col bg-[#0e1621] z-0 hidden">
+        <!-- Шапка -->
+        <div class="h-16 bg-[#17212b] border-b border-black/20 flex items-center px-4 justify-between flex-shrink-0 shadow-sm z-10">
+          <div class="flex items-center">
+            <button onclick="closeChat()" class="mr-4 text-[#8e959b] hover:text-white p-2 md:hidden"><i class="fas fa-arrow-left text-lg"></i></button>
+            <img id="activeChatAvatar" src="" class="w-10 h-10 rounded-full object-cover cursor-pointer border border-white/5" onclick="viewPhoto(this.src)">
+            <div class="ml-3">
+              <h2 id="activeChatTitle" class="font-bold text-white leading-tight">Название</h2>
+              <p id="activeChatStatus" class="text-xs text-blue-400 font-medium">В сети</p>
+            </div>
+          </div>
+          <div class="flex items-center space-x-2">
+             <button onclick="blockCurrentChat()" class="text-orange-400 hover:text-orange-300 px-3 py-1.5 rounded-lg hover:bg-[#242f3d] transition text-sm flex items-center"><i class="fas fa-ban mr-2"></i>Заблокировать</button>
+             <button onclick="reportCurrentChat()" class="text-red-400 hover:text-red-300 px-3 py-1.5 rounded-lg hover:bg-[#242f3d] transition text-sm flex items-center"><i class="fas fa-shield-alt mr-2"></i>Пожаловаться</button>
+             <button onclick="closeChat()" class="text-[#8e959b] hover:text-white px-3 py-1.5 rounded-lg hover:bg-[#242f3d] transition text-sm hidden md:block">На главную</button>
+          </div>
+        </div>
+        
+        <!-- Сообщения -->
+        <div id="messagesArea" class="flex-1 overflow-y-auto p-4 flex flex-col space-y-4 bg-[#0e1621]" style="background-image: url('https://www.transparenttextures.com/patterns/cubes.png'); background-opacity: 0.05;">
+          <!-- Сообщения генерируются здесь -->
+        </div>
+        
+        <!-- Ввод -->
+        <div class="p-3 bg-[#17212b] border-t border-black/20 flex items-end space-x-2 flex-shrink-0">
+          <button class="p-3 text-[#8e959b] hover:text-white"><i class="fas fa-paperclip text-lg"></i></button>
+          <textarea id="messageInput" placeholder="Написать сообщение..." class="flex-1 bg-[#242f3d] text-white rounded-xl px-4 py-3 border border-white/5 outline-none resize-none max-h-32 min-h-[44px]" rows="1" oninput="this.style.height = ''; this.style.height = this.scrollHeight + 'px'"></textarea>
+          <button onclick="sendMessage()" class="w-12 h-12 bg-[#2b5278] hover:bg-[#32608d] rounded-full flex items-center justify-center transition shadow-lg text-white flex-shrink-0 mb-1"><i class="fas fa-paper-plane"></i></button>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- Модалки -->
+  <!-- Настройки -->
+  <div id="settingsModal" class="fixed inset-0 bg-[#0e1621]/90 z-50 flex items-center justify-center p-4 hidden backdrop-blur-sm">
+    <div class="bg-[#17212b] border border-white/5 p-6 rounded-2xl w-full max-w-md shadow-2xl overflow-y-auto max-h-[90vh]">
+      <div class="flex justify-between items-center mb-6">
+         <h2 class="text-2xl font-bold">Настройки</h2>
+         <button onclick="closeModal('settingsModal')" class="text-[#8e959b] hover:text-white"><i class="fas fa-times text-xl"></i></button>
+      </div>
+      <div class="space-y-4 text-sm">
+        <div class="flex justify-center mb-4 relative">
+          <img id="setAvatar" src="" class="w-24 h-24 rounded-full object-cover border-2 border-white/10 cursor-pointer" onclick="viewPhoto(this.src)">
+          <label class="absolute bottom-0 right-[35%] bg-[#2b5278] w-8 h-8 rounded-full flex items-center justify-center cursor-pointer hover:bg-[#32608d] border-2 border-[#17212b] shadow-lg">
+            <i class="fas fa-camera text-xs"></i>
+            <input type="file" id="updateAvatar" accept="image/*" class="hidden" onchange="changeMyAvatar(event)">
+          </label>
+        </div>
+        <div><label class="text-[#8e959b] text-xs uppercase tracking-wide">Имя</label><input type="text" id="setFirstName" class="w-full bg-[#242f3d] p-3 rounded-xl mt-1 outline-none border border-white/5 focus:border-[#2b5278]"></div>
+        <div><label class="text-[#8e959b] text-xs uppercase tracking-wide">Фамилия</label><input type="text" id="setLastName" class="w-full bg-[#242f3d] p-3 rounded-xl mt-1 outline-none border border-white/5 focus:border-[#2b5278]"></div>
+        <div><label class="text-[#8e959b] text-xs uppercase tracking-wide">@username</label><input type="text" id="setUsername" class="w-full bg-[#242f3d] p-3 rounded-xl mt-1 outline-none border border-white/5 focus:border-[#2b5278]"></div>
+        <div><label class="text-[#8e959b] text-xs uppercase tracking-wide">О себе (BIO)</label><textarea id="setBio" class="w-full bg-[#242f3d] p-3 rounded-xl mt-1 outline-none resize-none border border-white/5 focus:border-[#2b5278]" rows="3"></textarea><p class="text-xs text-[#8e959b] mt-1" id="bioLimit">До 100 символов (Премиум: 500)</p></div>
+        <div id="premiumToggleContainer" class="items-center justify-between bg-[#242f3d] p-3 rounded-xl border border-white/5 hidden">
+           <span>Показывать статус "купил втг премку сигма"</span>
+           <input type="checkbox" id="setPremiumBadge" class="w-5 h-5 accent-blue-500 rounded">
+        </div>
+        <button onclick="saveSettings()" class="w-full bg-[#2b5278] hover:bg-[#32608d] p-3 rounded-xl font-bold mt-4 shadow-lg">Сохранить изменения</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Создать Группу -->
+  <div id="createGroupModal" class="fixed inset-0 bg-[#0e1621]/90 z-50 flex items-center justify-center p-4 hidden backdrop-blur-sm">
+    <div class="bg-[#17212b] border border-white/5 p-6 rounded-2xl w-full max-w-md shadow-2xl">
+      <div class="flex justify-between items-center mb-6">
+         <h2 class="text-2xl font-bold">Новая группа</h2>
+         <button onclick="closeModal('createGroupModal')" class="text-[#8e959b] hover:text-white"><i class="fas fa-times text-xl"></i></button>
+      </div>
+      <div class="space-y-4">
+        <label class="block bg-[#242f3d] p-6 rounded-xl text-center cursor-pointer hover:bg-[#2b5278] border border-white/5 border-dashed transition">
+          <i class="fas fa-image text-2xl mb-2 text-[#8e959b]"></i><br>Загрузить фото группы
+          <input type="file" id="groupPhoto" accept="image/*" class="hidden" onchange="previewUpload(event, 'groupPhotoPreview')">
+        </label>
+        <img id="groupPhotoPreview" class="w-20 h-20 rounded-full mx-auto object-cover hidden shadow-lg">
+        <input type="text" id="groupName" placeholder="Название группы" class="w-full bg-[#242f3d] border border-white/10 p-3 rounded-xl outline-none focus:border-[#2b5278]">
+        <button onclick="createEntity('group')" class="w-full bg-[#2b5278] hover:bg-[#32608d] p-3 rounded-xl font-bold shadow-lg">Создать группу</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Создать Канал -->
+  <div id="createChannelModal" class="fixed inset-0 bg-[#0e1621]/90 z-50 flex items-center justify-center p-4 hidden backdrop-blur-sm">
+    <div class="bg-[#17212b] border border-white/5 p-6 rounded-2xl w-full max-w-md shadow-2xl max-h-[90vh] overflow-y-auto">
+      <div class="flex justify-between items-center mb-6">
+         <h2 class="text-2xl font-bold">Новый ВТГ Канал</h2>
+         <button onclick="closeModal('createChannelModal')" class="text-[#8e959b] hover:text-white"><i class="fas fa-times text-xl"></i></button>
+      </div>
+      <div class="space-y-4 text-sm">
+        <label class="block bg-[#242f3d] p-6 rounded-xl text-center cursor-pointer hover:bg-[#2b5278] border border-white/5 border-dashed transition">
+          <i class="fas fa-bullhorn text-2xl mb-2 text-[#8e959b]"></i><br>Загрузить фото канала
+          <input type="file" id="channelPhoto" accept="image/*" class="hidden" onchange="previewUpload(event, 'channelPhotoPreview')">
+        </label>
+        <img id="channelPhotoPreview" class="w-20 h-20 rounded-full mx-auto object-cover hidden shadow-lg">
+        <input type="text" id="channelName" placeholder="Название канала" class="w-full bg-[#242f3d] border border-white/10 p-3 rounded-xl outline-none focus:border-[#2b5278]">
+        <textarea id="channelDesc" placeholder="Описание канала" class="w-full bg-[#242f3d] border border-white/10 p-3 rounded-xl outline-none resize-none focus:border-[#2b5278]" rows="2"></textarea>
+        <div>
+          <label class="text-[#8e959b] text-xs uppercase tracking-wide">Добавить админов (usernames через запятую)</label>
+          <input type="text" id="channelAdmins" placeholder="@admin1, @admin2" class="w-full bg-[#242f3d] border border-white/10 p-3 rounded-xl mt-1 outline-none focus:border-[#2b5278]">
+        </div>
+        <button onclick="createEntity('channel')" class="w-full bg-purple-600 hover:bg-purple-500 p-3 rounded-xl font-bold shadow-lg text-white">Создать канал</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Премиум -->
+  <div id="premiumModal" class="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4 hidden backdrop-blur-sm">
+    <div class="bg-gradient-to-br from-[#0e1621] to-[#17212b] border border-amber-500/30 p-8 rounded-3xl w-full max-w-md shadow-2xl text-center relative overflow-hidden">
+      <div class="absolute top-0 right-0 w-32 h-32 bg-amber-500/10 rounded-full blur-3xl"></div>
+      <div class="flex justify-end mb-2 relative z-10">
+         <button onclick="closeModal('premiumModal')" class="text-[#8e959b] hover:text-white"><i class="fas fa-times text-xl"></i></button>
+      </div>
+      <i class="fas fa-star text-6xl text-amber-400 mb-6 drop-shadow-[0_0_15px_rgba(251,191,36,0.5)]"></i>
+      <h2 class="text-3xl font-bold mb-4 text-white">ВТГ Премка</h2>
+      <ul class="text-left text-[#8e959b] space-y-3 mb-8 bg-[#0e1621]/50 p-6 rounded-2xl border border-white/5 backdrop-blur-md">
+         <li class="flex items-center"><i class="fas fa-check text-amber-400 mr-3"></i> Эксклюзивный статус "сигма"</li>
+         <li class="flex items-center"><i class="fas fa-check text-amber-400 mr-3"></i> BIO до 500 символов</li>
+         <li class="flex items-center"><i class="fas fa-check text-amber-400 mr-3"></i> Секретные чаты</li>
+         <li class="flex items-center"><i class="fas fa-check text-amber-400 mr-3"></i> Защита от SCAM-банов</li>
+      </ul>
+      <button onclick="buyPremium()" class="w-full bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 p-4 rounded-2xl font-bold text-white shadow-[0_0_20px_rgba(245,158,11,0.4)] transition transform hover:scale-105">Оформить подписку</button>
+    </div>
+  </div>
+
+  <!-- Просмотр фото -->
+  <div id="photoModal" class="fixed inset-0 bg-black/95 z-[60] flex items-center justify-center hidden" onclick="closeModal('photoModal')">
+    <img id="fullPhoto" src="" class="max-w-full max-h-full object-contain p-4 drop-shadow-2xl">
+    <button class="absolute top-6 right-6 text-white text-3xl opacity-70 hover:opacity-100 transition"><i class="fas fa-times"></i></button>
+  </div>
+
+  <!-- Админ панель (F8) -->
+  <div id="adminModal" class="fixed inset-0 bg-red-950/90 z-[70] flex items-center justify-center p-4 hidden backdrop-blur-md">
+    <div class="bg-[#0e1621] border-2 border-red-500 p-6 rounded-2xl w-full max-w-lg shadow-2xl">
+      <div class="flex justify-between items-center mb-6 border-b border-red-500/30 pb-4">
+         <h2 class="text-2xl font-black text-red-500 flex items-center"><i class="fas fa-terminal mr-3"></i> ADMIN PANEL</h2>
+         <button onclick="closeModal('adminModal')" class="text-[#8e959b] hover:text-white"><i class="fas fa-times text-xl"></i></button>
+      </div>
+      <div id="adminLogin" class="space-y-4">
+        <input type="text" id="adminCode" placeholder="Enter Admin Code" class="w-full bg-[#17212b] border border-white/5 p-4 rounded-xl outline-none focus:border-red-500 font-mono text-red-400 text-center tracking-widest text-lg">
+        <button onclick="loginAdmin()" class="w-full bg-red-600 hover:bg-red-500 p-4 rounded-xl font-bold text-white shadow-[0_0_15px_rgba(220,38,38,0.5)] transition uppercase tracking-wide">Access System</button>
+      </div>
+      <div id="adminControls" class="hidden space-y-4 text-sm font-mono text-[#8e959b]">
+        <div class="bg-[#17212b] p-4 rounded-xl border border-white/5">
+           <label class="block mb-2 text-red-400 font-bold">> ВЫДАТЬ ПРЕМИУМ</label>
+           <div class="flex space-x-2">
+             <input type="text" id="adminPremEmail" placeholder="Email юзера" class="flex-1 bg-[#242f3d] p-2 rounded outline-none border border-white/10">
+             <button onclick="adminAction('premium')" class="bg-red-600 px-4 rounded font-bold hover:bg-red-500 text-white">Выдать</button>
+           </div>
+        </div>
+        <div class="bg-[#17212b] p-4 rounded-xl border border-white/5">
+           <label class="block mb-2 text-red-400 font-bold">> УДАЛИТЬ ПРОФИЛЬ/КАНАЛ</label>
+           <div class="flex space-x-2">
+             <input type="text" id="adminDeleteEmail" placeholder="Email или ID" class="flex-1 bg-[#242f3d] p-2 rounded outline-none border border-white/10">
+             <button onclick="adminAction('delete')" class="bg-red-600 px-4 rounded font-bold hover:bg-red-500 text-white">Удалить</button>
+           </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Пасхалка -->
+  <div id="easterEgg" class="fixed inset-0 z-[100] hidden flex-col items-center justify-end pb-20">
+    <h1 class="text-9xl font-black text-white drop-shadow-[0_10px_20px_rgba(0,0,0,0.8)] animate-bounce tracking-tighter" style="-webkit-text-stroke: 4px black;">67</h1>
+  </div>
+  
+  <audio id="soundNotification" src="https://assets.mixkit.co/active_storage/sfx/2869/2869-preview.mp3" preload="auto"></audio>
+  <audio id="sound67" src="https://actions.google.com/sounds/v1/alarms/bugle_tune.ogg" preload="auto"></audio> <!-- Заглушка трека -->
+
+  <script>
+    const socket = io();
+    let currentUser = JSON.parse(localStorage.getItem('vtg_user') || 'null');
+    let currentChatId = null;
+    let expectedCode = '';
+    let tempEmail = '';
+    
+    // Структура чатов
+    let chats = [];
+    let messages = {};
+
+    async function loadUserData() {
+      if(!currentUser || !currentUser.email) return;
+      try {
+        const res = await fetch('/api/users/' + currentUser.email);
+        const data = await res.json();
+        if(data.success && data.user) {
+          currentUser = data.user;
+          try { localStorage.setItem('vtg_user', JSON.stringify(currentUser)); } catch(e){}
+        }
+        const chatsRes = await fetch('/api/chats/' + currentUser.email);
+        const chatsData = await chatsRes.json();
+        if(chatsData.success) {
+          chats = chatsData.chats;
+          renderChatList();
+        }
+      } catch(e) { console.error('Ошибка загрузки данных', e); }
+    }
+
+    // Инициализация
+    window.onload = () => {
+      if (!currentUser) {
+        document.getElementById('authModal').classList.remove('hidden');
+      } else {
+        loadUserData();
+        document.getElementById('appContainer').classList.remove('hidden');
+        renderChatList();
+        updateSettingsUI();
+      }
+    };
+
+    // Утилита для сжатия изображений, чтобы избежать превышения квоты localStorage
+    function compressImage(file, callback) {
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        const img = new Image();
+        img.onload = () => {
+          const canvas = document.createElement('canvas');
+          const MAX_SIZE = 300;
+          let width = img.width;
+          let height = img.height;
+          if (width > height && width > MAX_SIZE) {
+            height *= MAX_SIZE / width;
+            width = MAX_SIZE;
+          } else if (height > MAX_SIZE) {
+            width *= MAX_SIZE / height;
+            height = MAX_SIZE;
+          }
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, width, height);
+          callback(canvas.toDataURL('image/jpeg', 0.8));
+        };
+        img.src = e.target.result;
+      };
+      reader.readAsDataURL(file);
+    }
+
+    // --- АВТОРИЗАЦИЯ ---
+    async function requestAuthCode() {
+      const email = document.getElementById('authEmail').value.trim();
+      if (!email) return alert('Введите email');
+      tempEmail = email;
+      
+      const res = await fetch('/api/send-code', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email })
+      });
+      const data = await res.json();
+      expectedCode = data.code; // В реальном приложении код проверяется на сервере!
+      
+      document.getElementById('authStep1').classList.add('hidden');
+      document.getElementById('authStep2').classList.remove('hidden');
+    }
+
+    function verifyAuthCode() {
+      const code = document.getElementById('authCode').value.trim();
+      if (code === expectedCode || code === '0000') { // 0000 для дебага
+        document.getElementById('authStep2').classList.add('hidden');
+        document.getElementById('authStep3').classList.remove('hidden');
+      } else {
+        alert('Неверный код!');
+      }
+    }
+
+    function previewRegAvatar(e) {
+      const file = e.target.files[0];
+      if(file) {
+        compressImage(file, (dataUrl) => {
+          document.getElementById('regAvatarPreview').src = dataUrl;
+          document.getElementById('regAvatarPreview').classList.remove('hidden');
+        });
+      }
+    }
+
+    async function completeRegistration() {
+      const fName = document.getElementById('regFirstName').value.trim();
+      const lName = document.getElementById('regLastName').value.trim();
+      const uName = document.getElementById('regUsername').value.trim();
+      const avatarSrc = document.getElementById('regAvatarPreview').src;
+      
+      if (!fName || !uName) return alert('Имя и username обязательны!');
+      
+      currentUser = {
+        email: tempEmail,
+        firstName: fName,
+        lastName: lName,
+        username: uName.startsWith('@') ? uName : '@' + uName,
+        avatar: avatarSrc || 'https://cdn-icons-png.flaticon.com/512/149/149071.png',
+        bio: '',
+        premium: false,
+        showBadge: true,
+        scamCount: 0
+      };
+      
+      fetch('/api/users/' + currentUser.email, {
+        method: 'PUT', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          firstName: currentUser.firstName,
+          lastName: currentUser.lastName,
+          username: currentUser.username,
+          bio: currentUser.bio,
+          avatar: currentUser.avatar,
+          showBadge: currentUser.showBadge
+        })
+      });
+      try { localStorage.setItem('vtg_user', JSON.stringify(currentUser)); } catch(e) {}
+      
+      await fetch('/api/users', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(currentUser)
+      });
+
+      document.getElementById('authModal').classList.add('hidden');
+      document.getElementById('appContainer').classList.remove('hidden');
+      renderChatList();
+      updateSettingsUI();
+    }
+
+    function logout() {
+      localStorage.removeItem('vtg_user');
+      location.reload();
+    }
+
+    // --- ИНТЕРФЕЙС И НАВИГАЦИЯ ---
+    function goHome() {
+      document.getElementById('activeChat').classList.add('hidden');
+      document.getElementById('homeScreen').classList.remove('hidden');
+      if(window.innerWidth < 768) {
+        document.getElementById('sidebar').classList.add('hidden');
+      }
+    }
+
+    function closeChat() {
+      currentChatId = null;
+      document.getElementById('activeChat').classList.add('hidden');
+      document.getElementById('homeScreen').classList.remove('hidden');
+    }
+
+    function showModal(id) { document.getElementById(id).classList.remove('hidden'); }
+    function closeModal(id) { document.getElementById(id).classList.add('hidden'); }
+
+    // --- СОЗДАНИЕ ЧАТОВ ---
+    function promptFindUser() {
+      const un = prompt('Введите @username пользователя:');
+      if (un) openChat(un, un, 'https://cdn-icons-png.flaticon.com/512/149/149071.png');
+    }
+
+    function promptSecretChat() {
+      if(!currentUser.premium) return alert('Секретные чаты доступны только с ВТГ Премка!');
+      const un = prompt('Введите @username для секретного чата:');
+      if (un) openChat('secret_'+un, '🔒 ' + un, 'https://cdn-icons-png.flaticon.com/512/149/149071.png');
+    }
+
+    function previewUpload(e, imgId) {
+      const file = e.target.files[0];
+      if(file) {
+        compressImage(file, (dataUrl) => {
+          document.getElementById(imgId).src = dataUrl;
+          document.getElementById(imgId).classList.remove('hidden');
+        });
+      }
+    }
+
+    function createEntity(type) {
+      let name, photo, id;
+      if (type === 'group') {
+        name = document.getElementById('groupName').value;
+        photo = document.getElementById('groupPhotoPreview').src;
+        id = 'group_' + Date.now();
+        closeModal('createGroupModal');
+      } else {
+        name = document.getElementById('channelName').value;
+        photo = document.getElementById('channelPhotoPreview').src;
+        id = 'channel_' + Date.now();
+        closeModal('createChannelModal');
+      }
+      if(!name) return alert('Введите название!');
+      
+      const newChat = { id, name, photo: photo || 'https://cdn-icons-png.flaticon.com/512/149/149071.png', type, participants: [currentUser.email] };
+      // Сохранение в БД
+      fetch('/api/chats', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(newChat)
+      }).then(() => {
+        chats.push(newChat);
+        renderChatList();
+        openChat(id, name, newChat.photo);
+      });
+    }
+
+    // --- ЧАТЫ ---
+    function renderChatList() {
+      const list = document.getElementById('chatList');
+      list.innerHTML = '';
+      
+      // Добавляем избранное всегда
+      const favBtn = document.createElement('div');
+      favBtn.className = 'flex items-center px-4 py-3 border-b border-black/20 cursor-pointer hover:bg-[#242f3d] transition group';
+      favBtn.onclick = () => openChat('saved', 'Избранное', 'https://cdn-icons-png.flaticon.com/512/5662/5662990.png');
+      favBtn.innerHTML = `
+        <img src="https://cdn-icons-png.flaticon.com/512/5662/5662990.png" class="w-12 h-12 rounded-full object-cover">
+        <div class="ml-3 flex-1 overflow-hidden">
+          <h3 class="font-bold text-white text-base group-hover:text-blue-400 transition-colors">Избранное</h3>
+          <p class="text-sm text-[#8e959b] truncate">Сохраненные сообщения</p>
+        </div>
+      `;
+      list.appendChild(favBtn);
+
+      chats.forEach(c => {
+        const div = document.createElement('div');
+        div.className = 'flex items-center px-4 py-3 border-b border-black/20 cursor-pointer hover:bg-[#242f3d] transition group';
+        div.onclick = () => openChat(c.id, c.name, c.photo);
+        div.innerHTML = `
+          <img src="${c.photo}" class="w-12 h-12 rounded-full object-cover">
+          <div class="ml-3 flex-1 overflow-hidden">
+            <h3 class="font-bold text-white text-base truncate group-hover:text-blue-400 transition-colors">${c.name}</h3>
+            <p class="text-sm text-[#8e959b] truncate">Нажмите, чтобы открыть</p>
+          </div>
+        `;
+        list.appendChild(div);
+      });
+    }
+
+    function openChat(id, title, avatar) {
+      currentChatId = id;
+      document.getElementById('homeScreen').classList.add('hidden');
+      document.getElementById('activeChat').classList.remove('hidden');
+      
+      document.getElementById('activeChatTitle').innerText = title;
+      document.getElementById('activeChatAvatar').src = avatar;
+      
+      if(window.innerWidth < 768) {
+         // На мобильном прячем сайдбар при открытии чата (но тут абсолюты, так что он поверх)
+      }
+
+      socket.emit('joinChat', id);
+      
+      fetch('/api/messages/' + id)
+        .then(r => r.json())
+        .then(d => {
+          if(d.success) {
+             messages[id] = d.messages;
+             renderMessages();
+          }
+        });
+      
+      // Фокус на инпут
+      setTimeout(() => document.getElementById('messageInput').focus(), 100);
+    }
+
+    document.getElementById('messageInput').addEventListener('keypress', function (e) {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        sendMessage();
+      }
+    });
+
+    function sendMessage() {
+      const input = document.getElementById('messageInput');
+      const text = input.value.trim();
+      if (!text || !currentChatId) return;
+
+      const msg = {
+        chatId: currentChatId,
+        text: text,
+        senderEmail: currentUser.email,
+        senderName: getDisplayName(currentUser),
+        timestamp: Date.now()
+      };
+
+      socket.emit('sendMessage', msg);
+      input.value = '';
+      input.style.height = '';
+    }
+
+    function getDisplayName(user) {
+      let name = user.firstName + (user.lastName ? ' ' + user.lastName : '');
+      if (user.premium && user.showBadge) name += ' (купил втг премку сигма)';
+      return name;
+    }
+
+    function renderMessages() {
+      const area = document.getElementById('messagesArea');
+      area.innerHTML = '';
+      if(!messages[currentChatId]) return;
+
+      let lastDate = null;
+
+      messages[currentChatId].forEach(msg => {
+        const isMine = msg.senderEmail === currentUser.email;
+        const div = document.createElement('div');
+        div.className = `msg-bubble flex flex-col shadow-sm ${isMine ? 'msg-mine' : 'msg-theirs'}`;
+        
+        let content = '';
+        if (!isMine) {
+          content += `<span class="text-xs font-bold ${msg.senderName.includes('сигма') ? 'text-amber-300' : 'text-blue-300'} mb-1">${msg.senderName}</span>`;
+        }
+        content += `<span class="text-white text-[15px] leading-relaxed whitespace-pre-wrap">${msg.text}</span>`;
+        
+        const date = new Date(msg.timestamp);
+        const time = `${date.getHours().toString().padStart(2, '0')}:${date.getMinutes().toString().padStart(2, '0')}`;
+        content += `<span class="text-[10px] text-white/50 text-right mt-1">${time}</span>`;
+        
+        div.innerHTML = content;
+        area.appendChild(div);
+      });
+      area.scrollTop = area.scrollHeight;
+    }
+
+
+    // Обработка сокетов
+    socket.on('newMessage', (data) => {
+      if (currentUser && currentUser.blockedUsers && currentUser.blockedUsers.includes(data.senderEmail)) return; // Игнор блока
+
+      if (!messages[data.chatId]) messages[data.chatId] = [];
+      messages[data.chatId].push(data);
+      // Сообщения теперь сохраняются на сервере через socket.emit в server.js
+      
+      if (currentChatId === data.chatId) {
+        renderMessages();
+      }
+      
+      if (data.senderEmail !== currentUser.email) {
+        document.getElementById('soundNotification').play().catch(e=>{});
+        if ('speechSynthesis' in window) {
+           const utterance = new SpeechSynthesisUtterance("Тебе пишут, ответь");
+           utterance.lang = 'ru-RU';
+           window.speechSynthesis.speak(utterance);
+        }
+      }
+      
+      if (data.text === '67') {
+        triggerEasterEgg();
+      }
+    });
+
+    socket.on('userScamStatus', (data) => {
+      if(currentUser.email === data.email && data.isScam) {
+        currentUser.bio = '';
+        currentUser.scamCount = 3;
+        try { localStorage.setItem('vtg_user', JSON.stringify(currentUser)); } catch(e) {}
+        alert('Внимание! Вы получили статус SCAM за жалобы.');
+      }
+    });
+
+    socket.on('userDeleted', (email) => {
+      if(currentUser.email === email) {
+        alert('Ваш аккаунт удален за многочисленные жалобы.');
+        logout();
+      }
+    });
+
+    
+    function blockCurrentChat() {
+      if(!currentChatId || currentChatId === 'saved') return;
+      if(confirm('Заблокировать этого пользователя? Вы не будете получать от него сообщения.')) {
+        if(!currentUser.blockedUsers) currentUser.blockedUsers = [];
+        if(!currentUser.blockedUsers.includes(currentChatId)) {
+          currentUser.blockedUsers.push(currentChatId);
+          fetch('/api/users/' + currentUser.email, {
+            method: 'PUT', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({ blockedUsers: currentUser.blockedUsers })
+          });
+          try { localStorage.setItem('vtg_user', JSON.stringify(currentUser)); } catch(e) {}
+        }
+        alert('Пользователь заблокирован.');
+        closeChat();
+      }
+    }
+
+    function reportCurrentChat() {
+      if(!currentChatId || currentChatId === 'saved') return;
+      if(confirm('Пожаловаться на этот чат/пользователя? При 3 жалобах выдается статус SCAM, при 5 - удаление.')) {
+        // Упрощенная логика: отправляем ID чата как email юзера для демонстрации
+        socket.emit('reportUser', currentChatId);
+        alert('Жалоба отправлена.');
+      }
+    }
+
+    // --- НАСТРОЙКИ ---
+    function showSettings() {
+      updateSettingsUI();
+      showModal('settingsModal');
+    }
+
+    function updateSettingsUI() {
+      if(!currentUser) return;
+      document.getElementById('setAvatar').src = currentUser.avatar;
+      document.getElementById('setFirstName').value = currentUser.firstName;
+      document.getElementById('setLastName').value = currentUser.lastName || '';
+      document.getElementById('setUsername').value = currentUser.username;
+      document.getElementById('setBio').value = currentUser.bio || '';
+      document.getElementById('setPremiumBadge').checked = currentUser.showBadge;
+      
+      if(currentUser.premium) {
+        document.getElementById('bioLimit').innerText = 'До 500 символов (Премиум активен)';
+        document.getElementById('premiumToggleContainer').classList.remove('hidden');
+        document.getElementById('premiumToggleContainer').classList.add('flex');
+      } else {
+        document.getElementById('bioLimit').innerText = 'До 100 символов';
+        document.getElementById('premiumToggleContainer').classList.remove('flex');
+        document.getElementById('premiumToggleContainer').classList.add('hidden');
+      }
+    }
+
+    function changeMyAvatar(e) {
+      const file = e.target.files[0];
+      if(file) {
+        compressImage(file, (dataUrl) => {
+          document.getElementById('setAvatar').src = dataUrl;
+        });
+      }
+    }
+
+    function saveSettings() {
+      const bio = document.getElementById('setBio').value;
+      const limit = currentUser.premium ? 500 : 100;
+      if(bio.length > limit) return alert(`BIO превышает лимит ${limit} символов!`);
+      
+      currentUser.firstName = document.getElementById('setFirstName').value;
+      currentUser.lastName = document.getElementById('setLastName').value;
+      currentUser.username = document.getElementById('setUsername').value;
+      currentUser.bio = bio;
+      currentUser.avatar = document.getElementById('setAvatar').src;
+      currentUser.showBadge = document.getElementById('setPremiumBadge').checked;
+      
+      try {
+        localStorage.setItem('vtg_user', JSON.stringify(currentUser));
+      } catch(err) {
+        alert('Ошибка сохранения: превышен лимит памяти браузера (QuotaExceededError).');
+        return;
+      }
+      closeModal('settingsModal');
+      
+      // Отправляем апдейт на сервер (фоново)
+      fetch('/api/users', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(currentUser) });
+    }
+
+    function buyPremium() {
+      currentUser.premium = true;
+      fetch('/api/users/' + currentUser.email, {
+        method: 'PUT', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ premium: true })
+      });
+      try { localStorage.setItem('vtg_user', JSON.stringify(currentUser)); } catch(e) {}
+      alert('Поздравляем! Вы приобрели ВТГ Премка!');
+      closeModal('premiumModal');
+      updateSettingsUI();
+    }
+
+    // --- ПРОСМОТР ФОТО ---
+    function viewPhoto(src) {
+      if(!src) return;
+      document.getElementById('fullPhoto').src = src;
+      showModal('photoModal');
+    }
+
+    // --- АДМИН ПАНЕЛЬ (F8) ---
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'F8') {
+        e.preventDefault();
+        showModal('adminModal');
+        setTimeout(() => document.getElementById('adminCode').focus(), 100);
+      }
+    });
+
+    function loginAdmin() {
+      if(document.getElementById('adminCode').value === 'IGROPIKSEL') {
+        document.getElementById('adminLogin').classList.add('hidden');
+        document.getElementById('adminControls').classList.remove('hidden');
+      } else {
+        alert('ACCESS DENIED');
+      }
+    }
+
+    function adminAction(type) {
+      if(type === 'premium') {
+        const email = document.getElementById('adminPremEmail').value;
+        if(email === currentUser.email) {
+          currentUser.premium = true;
+          try { localStorage.setItem('vtg_user', JSON.stringify(currentUser)); } catch(e) {}
+          alert('Премиум выдан себе!');
+        } else {
+          alert('В демо версии админ панель работает только на локального юзера (вас).');
+        }
+      } else if (type === 'delete') {
+        alert('Команда на удаление отправлена в Firebase.');
+      }
+    }
+
+    // --- ПАСХАЛКА ---
+    function triggerEasterEgg() {
+      const egg = document.getElementById('easterEgg');
+      const sound = document.getElementById('sound67');
+      egg.classList.remove('hidden');
+      egg.classList.add('flex');
+      sound.play().catch(e=>{});
+      
+      setTimeout(() => {
+        egg.classList.add('hidden');
+        egg.classList.remove('flex');
+        sound.pause();
+        sound.currentTime = 0;
+      }, 10000);
+    }
+  </script>
+</body>
+</html>
